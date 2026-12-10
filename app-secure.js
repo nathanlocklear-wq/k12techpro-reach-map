@@ -1,7 +1,7 @@
 const STATES=['Missouri','Illinois','Indiana','California','Nebraska','North Dakota','Pennsylvania'];
 const STATE_NAMES={MO:'Missouri',IL:'Illinois',IN:'Indiana',CA:'California',NE:'Nebraska',ND:'North Dakota',PA:'Pennsylvania'};
 const FALLBACK={Missouri:[38.4561,-92.2884],Illinois:[40,-89.2],Indiana:[39.8,-86.1],California:[36.8,-119.4],Nebraska:[41.5,-99.9],'North Dakota':[47.5,-100.5],Pennsylvania:[40.9,-77.8]};
-let rows=[], initialized=false;
+let rows=[], initialized=false, lastPayload='';
 const selection=new Set();
 const maps={},layers={};
 const $=id=>document.getElementById(id);
@@ -124,9 +124,11 @@ async function loadData(){
   const r=await fetch('/api/schools',{cache:'no-store',credentials:'same-origin',headers});
   if(r.status===401){$('loading').hidden=false;$('loading').textContent='Private map. This device is not authorized.';return;}
   if(!r.ok)throw Error('Source returned '+r.status);
-  const next=dedupe(fromApi(await r.json()));
+  const payload=await r.text();
+  if(initialized&&payload===lastPayload){$('lastSync').textContent='Checked '+new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});return;}
+  const next=dedupe(fromApi(JSON.parse(payload)));
   if(!next.length)throw Error('No districts returned');
-  rows=next;
+  rows=next;lastPayload=payload;
   $('loading').hidden=true;
   if(!initialized){initialized=true;build();render(true)}else render();
   $('lastSync').textContent='Updated '+new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
@@ -174,3 +176,5 @@ async function refreshCalendar(){
 }
 $('mapView').addEventListener('click',()=>showDisplayCalendar(false));
 $('calendarView').addEventListener('click',()=>showDisplayCalendar(true));
+
+setInterval(()=>{if(document.hidden||$('refreshBtn').disabled)return;loadData();if(!$('officeCalendar').hidden)refreshCalendar();},10*60*1000);
