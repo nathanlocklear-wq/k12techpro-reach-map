@@ -2,6 +2,15 @@ function asBool(value) {
   return ['true', 'yes', 'y', '1'].includes(String(value ?? '').trim().toLowerCase());
 }
 
+function optionalBoolean(value) {
+  const v=String(value ?? '').trim().toLowerCase();
+  if (['true','yes','y','1'].includes(v)) return true;
+  if (['false','no','n','0'].includes(v)) return false;
+  return null;
+}
+function mergeFlags(a,b) {
+  return a===true || b===true ? true : a===false || b===false ? false : null;
+}
 function normalizeState(value) {
   const v = String(value ?? '').trim();
   const states = {
@@ -40,7 +49,7 @@ function mapRow(row) {
   const longitude = toNumber(row.Longitude ?? row.longitude);
   const status = deriveStatus(row);
   const member = status === 'Member';
-  const contacted = status === 'Contacted' || member || asBool(row.Contacted ?? row['Contacted Status']);
+  const contacted = optionalBoolean(row.Contacted ?? row['Contacted Status']) ?? (status === 'Contacted');
   const sourceKey = `${state}|${norm(school)}|${norm(city)}|${norm(address)}`;
 
   if (!school || !state) return null;
@@ -87,13 +96,19 @@ module.exports = async function handler(req, res) {
   }
 
   const deduped = new Map();
+  const hasMailedColumn = incoming.some(row => row && Object.hasOwn(row, 'Mailed'));
   for (const raw of incoming) {
+    if (!raw || typeof raw !== 'object') continue;
     const row = mapRow(raw);
     if (!row) continue;
+    if (hasMailedColumn) row.mailed = optionalBoolean(raw.Mailed);
     const existing = deduped.get(row.source_key);
-    if (!existing || (row.latitude !== null && existing.latitude === null) || (row.status === 'Member' && existing.status !== 'Member')) {
-      deduped.set(row.source_key, row);
-    }
+    if(!existing){deduped.set(row.source_key,row);continue;}
+    const chosen=row.latitude!==null&&existing.latitude===null?row:existing;
+    const member=row.member||existing.member,contacted=row.contacted||existing.contacted;
+    const merged={...chosen,member,contacted,status:member?'Member':contacted?'Contacted':'Not on Pro'};
+    if(hasMailedColumn)merged.mailed=mergeFlags(existing.mailed,row.mailed);
+    deduped.set(row.source_key,merged);
   }
 
   const rows = [...deduped.values()];
