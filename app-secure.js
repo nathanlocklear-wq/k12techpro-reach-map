@@ -44,7 +44,15 @@ function matches(r,filters,q=''){
  if(filters.has('ready')&&(f.member||!f.contacted||f.mailed!==false))return false;
  return !q||norm([r['School/District'],r.City,r.State,r.ZIP].join(' ')).includes(q);
 }
-function color(f){return f.member?'#4aa3ff':f.mailed?'#c58aff':f.contacted?'#ff9f1c':'#ff5d63'}
+function markerRank(f){return f.member?3:f.contacted?2:f.mailed?1:0}
+function markerStyle(f, searching=false){
+ const rank=markerRank(f);
+ return {radius:[2.5,4.5,6,9][rank]+(searching?2.5:0),
+  weight:f.mailed?2.1:rank===0?.55:1.2,
+  color:f.mailed?'#e3c7ff':rank===0?'#ff7378':'#fff',
+  fillColor:['#ff5d63','#c58aff','#ff9f1c','#4aa3ff'][rank],
+  fillOpacity:rank===0&&!searching?.66:.96,interactive:true,bubblingMouseEvents:false};
+}
 function esc(x=''){return String(x).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))}
 function popup(r){const f=r.f;return '<div class="popup-title">'+esc(r['School/District'])+'</div><div class="district-badges"><span>'+(f.member?'Member':'Non-member')+'</span><span>'+(f.contacted?'Contacted':'Not contacted')+'</span><span>'+(f.mailed===true?'Mailed':f.mailed===false?'Not mailed':'Mailing not tracked')+'</span></div><div class="popup-row">'+esc(r.Address||r['Street Address']||'')+'<br>'+esc(r.City||'')+', '+esc(r.State)+' '+esc(r.ZIP||r.Zipcode||'')+'</div>'}
 function installDarkTileStyle(){
@@ -96,9 +104,9 @@ function render(fit=false){
   if(cards[i].hidden)return;
   if(workList)return;
   const layer=layers[state],bounds=[];layer.clearLayers();
-  for(const r of mapped.filter(x=>x.State===state)){
+  for(const r of mapped.filter(x=>x.State===state).sort((a,b)=>markerRank(a.f)-markerRank(b.f))){
    const point=[Number(r.Latitude),Number(r.Longitude)],f=r.f;
-   L.circleMarker(point,{radius:q?9:6,weight:f.mailed?2.8:1.4,color:f.mailed?'#e3c7ff':'#fff',fillColor:color(f),fillOpacity:.96,interactive:true,bubblingMouseEvents:false}).bindPopup(popup(r),{maxWidth:280}).addTo(layer);
+   L.circleMarker(point,markerStyle(f,!!q)).bindPopup(popup(r),{maxWidth:280}).addTo(layer);
    bounds.push(point);
   }
   $('count-'+i).textContent=bounds.length.toLocaleString()+' mapped';
