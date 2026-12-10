@@ -235,7 +235,7 @@ $('emailState').addEventListener('click',()=>{
  const list=$('emailPreview');list.replaceChildren();
  for(const r of group){const li=document.createElement('li');li.textContent=r['School/District']+(r.City?' | '+r.City:'');list.append(li);}
  $('emailConfirm').disabled=!group.length;
- $('emailNotice').textContent=group.length?'Requests are checked hourly. The email uses the list at send time.':'There are no red dots to email.';
+ $('emailNotice').textContent=group.length?'Requests are checked twice an hour. The email uses the list at send time.':'There are no red dots to email.';
  $('emailDialog').showModal();
 });
 $('emailCancel').addEventListener('click',()=>$('emailDialog').close());
@@ -248,6 +248,6 @@ $('emailConfirm').addEventListener('click',async()=>{
   const r=await fetch('/api/email-red-dots',{method:'POST',headers,credentials:'same-origin',body:JSON.stringify({state:reviewedState})});
   if(!r.ok)throw Error('Queue rejected');
   const result=await r.json();
-  $('emailNotice').textContent=result.alreadyQueued?'A request for this state is already queued for this hour.':'Queued. Check your inbox after the next hourly run.';
+  $('emailNotice').textContent=result.alreadyQueued?'A request for this state was already made this hour.':'Queued. Check your inbox after the next run, usually within 30 minutes.';
  }catch{ $('emailNotice').textContent='Could not queue the request. Please try again.';$('emailConfirm').disabled=false;}
 });
