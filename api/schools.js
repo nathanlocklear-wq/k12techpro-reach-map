@@ -54,7 +54,7 @@ module.exports = async function handler(req, res) {
     const rows = [];
 
     while (true) {
-      const url = `${supabaseUrl}/rest/v1/schools?select=school_district,state,city,address,zip,member,contacted,status,latitude,longitude&latitude=not.is.null&longitude=not.is.null&order=state.asc,school_district.asc&limit=${pageSize}&offset=${offset}`;
+      const url = `${supabaseUrl}/rest/v1/schools?select=school_district,state,city,address,zip,member,contacted,mailed,status,latitude,longitude&latitude=not.is.null&longitude=not.is.null&order=state.asc,school_district.asc&limit=${pageSize}&offset=${offset}`;
 
       const response = await fetch(url, {
         headers: {
