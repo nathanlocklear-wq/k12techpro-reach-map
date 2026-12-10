@@ -83,7 +83,7 @@ function makeMap(state,index){
   map.setView(FALLBACK[state],5);
 }
 
-function build(){installDarkTileStyle();const grid=$('mapsGrid');grid.innerHTML='';STATES.forEach((state,index)=>{const card=document.createElement('section');card.className='map-card';card.innerHTML=`<div id="map-${index}" class="map-canvas"></div><div class="map-title"><div class="name">${state}</div><div class="count" id="count-${index}"></div></div>`;grid.appendChild(card);makeMap(state,index)});render();setTimeout(()=>Object.values(maps).forEach(m=>m.invalidateSize()),250)}
+function build(){installDarkTileStyle();const grid=$('mapsGrid');grid.innerHTML='';STATES.forEach((state,index)=>{const card=document.createElement('section');card.className='map-card';card.innerHTML=`<div id="map-${index}" class="map-canvas"></div><div class="map-title"><button type="button" class="map-state-button" data-focus-state="${state}">${state}</button><div class="count" id="count-${index}"></div></div><div class="state-progress" id="progress-${index}" aria-label="${state} outreach progress"></div>`;grid.appendChild(card);card.querySelector('[data-focus-state]').addEventListener('click',()=>{$('stateSelect').value=state;page=0;render(true)});makeMap(state,index)});render();setTimeout(()=>Object.values(maps).forEach(m=>m.invalidateSize()),250)}
 
 function render(fit=false){
  if(!initialized)return;
@@ -96,12 +96,15 @@ function render(fit=false){
  }
  const visible=pool.filter(r=>matches(r,selection,q)),mapped=visible.filter(hasCoords);
  const cards=[...$('mapsGrid').children];
+ $('emailState').disabled=!stateChoice;
+ $('emailState').title=stateChoice?'Review and queue the red-dot list':'Select a state first';
  $('mapsGrid').classList.toggle('single-state',!!stateChoice);
  $('stats').textContent=visible.length?visible.length.toLocaleString()+' matching · '+mapped.length.toLocaleString()+' mapped':'No matching districts';
  $('summary').textContent='Members '+pool.filter(r=>r.f.member).length.toLocaleString()+'  |  Contacted '+pool.filter(r=>r.f.contacted).length.toLocaleString()+'  |  '+(pool.some(r=>r.f.mailed!==null)?'Mailed '+pool.filter(r=>r.f.mailed===true).length.toLocaleString():'Mailing not tracked');
  STATES.forEach((state,i)=>{
   cards[i].hidden=!!stateChoice&&state!==stateChoice;
   if(cards[i].hidden)return;
+  renderProgress(state,i);
   if(workList)return;
   const layer=layers[state],bounds=[];layer.clearLayers();
   for(const r of mapped.filter(x=>x.State===state).sort((a,b)=>markerRank(a.f)-markerRank(b.f))){
@@ -195,3 +198,56 @@ $('mapView').addEventListener('click',()=>showWorkList(false));
 $('listView').addEventListener('click',()=>showWorkList(true));
 $('pageBack').addEventListener('click',()=>{page=Math.max(0,page-1);render();$('districtList').scrollTop=0;});
 $('pageNext').addEventListener('click',()=>{page++;render();$('districtList').scrollTop=0;});
+
+function stateTotals(state){return rows.filter(r=>r.State===state);}
+function redDots(group){return group.filter(r=>hasCoords(r)&&markerRank(r.f)===0);}
+function stateProgress(group){
+ const total=group.length,tracked=group.filter(r=>r.f.mailed!==null).length;
+ return {total,tracked,segments:[
+  ['On Pro',group.filter(r=>r.f.member).length,'pro'],
+  ['Contacted',group.filter(r=>r.f.contacted).length,'contact'],
+  ['Needs contact',group.filter(r=>markerRank(r.f)===0).length,'needs'],
+  ['Mailed',tracked?group.filter(r=>r.f.mailed===true).length:null,'mail']
+ ]};
+}
+function renderProgress(state,index){
+ const host=$('progress-'+index);host.replaceChildren();
+ const {total,tracked,segments}=stateProgress(stateTotals(state));
+ for(const [label,count,tone] of segments){
+  const line=document.createElement('div');line.className='progress-line progress-'+tone;
+  const key=document.createElement('span');key.textContent=label;
+  const meter=document.createElement('progress');meter.max=total||1;meter.value=count??0;meter.setAttribute('aria-label',label);
+  const value=document.createElement('span');value.className='progress-value';
+  value.textContent=count==null||!total?'—':Math.round(count/total*100)+'%';
+  line.title=count==null?'Mailing status not tracked':count+' of '+total+(tone==='mail'&&tracked<total?' ('+tracked+' with mailing status)':'');
+  line.append(key,meter,value);host.append(line);
+ }
+}
+let reviewedState='';
+$('emailState').addEventListener('click',()=>{
+ const state=$('stateSelect').value;
+ if(!state||!initialized)return;
+ const group=redDots(stateTotals(state)).sort((a,b)=>a['School/District'].localeCompare(b['School/District'])||(a.City||'').localeCompare(b.City||''));
+ reviewedState=state;
+ $('emailTitle').textContent='Email '+state+' red-dot districts';
+ $('emailSubject').textContent='Subject: Reach Map: '+state+' red-dot districts [request number]';
+ $('emailDesc').textContent=state+' has '+group.length+' red-dot districts on the Reach Map. This list reflects the map at the time of sending.';
+ const list=$('emailPreview');list.replaceChildren();
+ for(const r of group){const li=document.createElement('li');li.textContent=r['School/District']+(r.City?' | '+r.City:'');list.append(li);}
+ $('emailConfirm').disabled=!group.length;
+ $('emailNotice').textContent=group.length?'Requests are checked hourly. The email uses the list at send time.':'There are no red dots to email.';
+ $('emailDialog').showModal();
+});
+$('emailCancel').addEventListener('click',()=>$('emailDialog').close());
+$('emailConfirm').addEventListener('click',async()=>{
+ if(!reviewedState||$('emailConfirm').disabled)return;
+ $('emailConfirm').disabled=true;
+ try{
+  const headers={'Content-Type':'application/json'};
+  const token=new URLSearchParams(location.search).get('display');if(token)headers['x-rise-display-token']=token;
+  const r=await fetch('/api/email-red-dots',{method:'POST',headers,credentials:'same-origin',body:JSON.stringify({state:reviewedState})});
+  if(!r.ok)throw Error('Queue rejected');
+  const result=await r.json();
+  $('emailNotice').textContent=result.alreadyQueued?'A request for this state is already queued for this hour.':'Queued. Check your inbox after the next hourly run.';
+ }catch{ $('emailNotice').textContent='Could not queue the request. Please try again.';$('emailConfirm').disabled=false;}
+});
