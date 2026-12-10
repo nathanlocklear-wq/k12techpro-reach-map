@@ -1,7 +1,8 @@
 const STATES=['Missouri','Illinois','Indiana','California','Nebraska','North Dakota','Pennsylvania'];
 const STATE_NAMES={MO:'Missouri',IL:'Illinois',IN:'Indiana',CA:'California',NE:'Nebraska',ND:'North Dakota',PA:'Pennsylvania'};
 const FALLBACK={Missouri:[38.4561,-92.2884],Illinois:[40,-89.2],Indiana:[39.8,-86.1],California:[36.8,-119.4],Nebraska:[41.5,-99.9],'North Dakota':[47.5,-100.5],Pennsylvania:[40.9,-77.8]};
-let rows=[], initialized=false, lastPayload='';
+let rows=[], initialized=false, lastPayload='', workList=false, page=0;
+const pageSize=24;
 const selection=new Set();
 const maps={},layers={};
 const $=id=>document.getElementById(id);
@@ -40,6 +41,7 @@ function matches(r,filters,q=''){
  if(filters.has('contacted')&&!f.contacted)return false;
  if(filters.has('mailed')&&f.mailed!==true)return false;
  if(filters.has('untouched')&&(f.member||f.contacted||f.mailed!==false))return false;
+ if(filters.has('ready')&&(f.member||!f.contacted||f.mailed!==false))return false;
  return !q||norm([r['School/District'],r.City,r.State,r.ZIP].join(' ')).includes(q);
 }
 function color(f){return f.member?'#4aa3ff':f.mailed?'#c58aff':f.contacted?'#ff9f1c':'#ff5d63'}
@@ -79,8 +81,11 @@ function render(fit=false){
  if(!initialized)return;
  const q=norm($('schoolSearch').value),stateChoice=$('stateSelect').value;
  const pool=rows.filter(r=>STATES.includes(r.State)&&(!stateChoice||stateChoice===r.State));
- document.querySelector('[data-filter="untouched"]').disabled=!pool.some(r=>r.f.mailed!==null);
- if(!pool.some(r=>r.f.mailed!==null)&&selection.delete('untouched'))updateControls();
+ const tracking=pool.some(r=>r.f.mailed!==null);
+ for(const key of ['untouched','ready']){
+  document.querySelector('[data-filter="'+key+'"]').disabled=!tracking;
+  if(!tracking&&selection.delete(key))updateControls();
+ }
  const visible=pool.filter(r=>matches(r,selection,q)),mapped=visible.filter(hasCoords);
  const cards=[...$('mapsGrid').children];
  $('mapsGrid').classList.toggle('single-state',!!stateChoice);
@@ -89,6 +94,7 @@ function render(fit=false){
  STATES.forEach((state,i)=>{
   cards[i].hidden=!!stateChoice&&state!==stateChoice;
   if(cards[i].hidden)return;
+  if(workList)return;
   const layer=layers[state],bounds=[];layer.clearLayers();
   for(const r of mapped.filter(x=>x.State===state)){
    const point=[Number(r.Latitude),Number(r.Longitude)],f=r.f;
@@ -99,6 +105,7 @@ function render(fit=false){
   maps[state].invalidateSize({pan:false});
   if(fit){if(bounds.length)maps[state].fitBounds(bounds,{padding:[24,24],maxZoom:stateChoice?10:7});else maps[state].setView(FALLBACK[state],5)}
  });
+ if(workList)renderWorkList(visible);
 }
 function updateControls(){
  document.querySelectorAll('[data-filter]').forEach(btn=>btn.setAttribute('aria-pressed',String(btn.dataset.filter==='all'?!selection.size:selection.has(btn.dataset.filter))));
@@ -107,13 +114,13 @@ document.querySelectorAll('[data-filter]').forEach(btn=>btn.addEventListener('cl
  const k=btn.dataset.filter;
  if(k==='all')selection.clear();
  else if(selection.has(k))selection.delete(k);
- else if(k==='untouched'){selection.clear();selection.add(k)}
- else{selection.delete('untouched');selection.add(k)}
- updateControls();render();
+ else if(k==='untouched'||k==='ready'){selection.clear();selection.add(k);showWorkList(true);}
+ else{selection.delete('untouched');selection.delete('ready');selection.add(k)}
+ page=0;updateControls();render();
 }));
-$('stateSelect').addEventListener('change',()=>render(true));
+$('stateSelect').addEventListener('change',()=>{page=0;render(true)});
 let searchTimer;
-$('schoolSearch').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>render(true),180)});
+$('schoolSearch').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{page=0;render(true)},180)});
 $('refreshBtn').addEventListener('click',loadData);
 async function loadData(){
  $('refreshBtn').disabled=true;
@@ -140,3 +147,43 @@ async function loadData(){
 updateControls();loadData();
 
 setInterval(()=>{if(!document.hidden&&!$('refreshBtn').disabled)loadData();},10*60*1000);
+
+function showWorkList(on){
+ workList=on;page=0;
+ $('mapsGrid').hidden=on;$('districtList').hidden=!on;
+ $('mapView').setAttribute('aria-pressed',String(!on));$('listView').setAttribute('aria-pressed',String(on));
+ render(!on);
+}
+function renderWorkList(visible){
+ const name=r=>r['School/District']||'';
+ const list=[...visible].sort((a,b)=>a.State.localeCompare(b.State)||name(a).localeCompare(name(b))||(a.City||'').localeCompare(b.City||''));
+ const pages=Math.max(1,Math.ceil(list.length/pageSize));page=Math.min(page,pages-1);
+ $('listTitle').textContent=selection.has('ready')?'Ready to mail':selection.has('untouched')?'Needs outreach':'District work list';
+ $('listStatus').textContent=list.length?list.length.toLocaleString()+' districts · Page '+(page+1)+' of '+pages:'No districts match these filters.';
+ $('pageBack').disabled=page===0;$('pageNext').disabled=page+1>=pages;
+ const host=$('listRows');host.replaceChildren();
+ for(const r of list.slice(page*pageSize,(page+1)*pageSize)){
+  const card=document.createElement('article');card.className='district-list-card';
+  const text=document.createElement('div'),title=document.createElement('strong');title.textContent=name(r);
+  const locationLine=document.createElement('div');locationLine.className='muted';locationLine.textContent=[r.City,r.State].filter(Boolean).join(', ');
+  const badges=document.createElement('div');badges.className='district-badges';
+  for(const label of [r.f.member?'Member':'Non-member',r.f.contacted?'Contacted':'Not contacted',r.f.mailed===true?'Mailed':r.f.mailed===false?'Not mailed':'Mailing not tracked']){
+   const chip=document.createElement('span');chip.textContent=label;badges.append(chip);
+  }
+  text.append(title,locationLine,badges);card.append(text);
+  if(hasCoords(r)){
+   const btn=document.createElement('button');btn.type='button';btn.textContent='Show on map';
+   btn.addEventListener('click',()=>{
+    $('stateSelect').value=r.State;showWorkList(false);
+    const m=maps[r.State],pt=[Number(r.Latitude),Number(r.Longitude)];
+    m.setView(pt,10);L.popup({maxWidth:280}).setLatLng(pt).setContent(popup(r)).openOn(m);
+   });
+   card.append(btn);
+  }
+  host.append(card);
+ }
+}
+$('mapView').addEventListener('click',()=>showWorkList(false));
+$('listView').addEventListener('click',()=>showWorkList(true));
+$('pageBack').addEventListener('click',()=>{page=Math.max(0,page-1);render();$('districtList').scrollTop=0;});
+$('pageNext').addEventListener('click',()=>{page++;render();$('districtList').scrollTop=0;});
