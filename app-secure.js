@@ -136,3 +136,41 @@ async function loadData(){
  }finally{$('refreshBtn').disabled=false}
 }
 updateControls();loadData();
+
+const clockZone='America/Chicago';
+const timeFmt=new Intl.DateTimeFormat('en-US',{hour:'numeric',minute:'2-digit',timeZone:clockZone});
+const timedDayFmt=new Intl.DateTimeFormat('en-US',{weekday:'long',month:'long',day:'numeric',timeZone:clockZone});
+const allDayFmt=new Intl.DateTimeFormat('en-US',{weekday:'long',month:'long',day:'numeric',timeZone:'UTC'});
+function calendarLabel(e){
+  if(e.allDay&&!/^\d{4}-\d{2}-\d{2}$/.test(e.start))return null;
+  const start=new Date(e.allDay?e.start+'T12:00:00Z':e.start),end=new Date(e.end);
+  if(!Number.isFinite(+start)||!Number.isFinite(+end))return null;
+  return [(e.allDay?allDayFmt:timedDayFmt).format(start),e.allDay?'All day':timeFmt.format(start)+' – '+timeFmt.format(end)];
+}
+function showDisplayCalendar(on){
+  $('mapView').setAttribute('aria-pressed',String(!on));$('calendarView').setAttribute('aria-pressed',String(on));
+  $('mapsGrid').hidden=on;document.querySelector('.dashboard-controls').hidden=on;
+  $('officeCalendar').hidden=!on;$('app').classList.toggle('calendar-active',on);
+  if(!on){if(initialized)requestAnimationFrame(()=>Object.values(maps).forEach(m=>m.invalidateSize({pan:false})));return;}
+  refreshCalendar();
+}
+async function refreshCalendar(){
+  $('calendarStatus').textContent='Loading office calendar…';$('calendarEvents').replaceChildren();
+  try{
+    const headers={};const token=new URLSearchParams(location.search).get('display');
+    if(token)headers['x-rise-display-token']=token;
+    const r=await fetch('/api/office-calendar',{credentials:'same-origin',cache:'no-store',headers});
+    if(!r.ok){$('calendarStatus').textContent=r.status===401?'Private calendar. This device is not authorized.':'Calendar not available yet.';return;}
+    const data=await r.json();let count=0;
+    for(const e of data.events||[]){
+      const label=calendarLabel(e);if(!label)continue;
+      const card=document.createElement('article');card.className='office-event';
+      const title=document.createElement('strong');title.textContent=e.title;
+      const when=document.createElement('span');when.textContent=label.join(' · ');
+      card.append(title,when);$('calendarEvents').append(card);count++;
+    }
+    $('calendarStatus').textContent=count?'Upcoming · Central time':'No events selected for the office display.';
+  }catch{$('calendarStatus').textContent='Could not load the office calendar.';}
+}
+$('mapView').addEventListener('click',()=>showDisplayCalendar(false));
+$('calendarView').addEventListener('click',()=>showDisplayCalendar(true));
