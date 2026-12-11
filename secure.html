@@ -3,10 +3,14 @@
 <meta name="robots" content="noindex,nofollow,noarchive,nosnippet"><title>K12TechPro Reach Maps</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="styles-v9.css?v=11"><link rel="stylesheet" href="outreach-dashboard.css?v=5">
+<style>
+#parkHillsWeather{display:inline-flex;align-items:baseline;gap:.4rem;white-space:nowrap;color:#cce0ff;font-size:13px}
+#parkHillsWeather strong{font-size:1.45em;font-variant-numeric:tabular-nums;color:#fff}
+</style>
 </head><body><div id="app">
 <header class="dashboard-header">
 <div class="brand"><img src="https://k12techpro.com/wp-content/uploads/2025/03/cropped-K12TechPro.png" alt="K12TechPro"><div><div class="brand-title">Reach Maps</div><div id="summary" class="brand-sub"></div></div></div>
-<div class="display-mode" aria-label="Display view"><button id="mapView" type="button" aria-pressed="true">Map</button><button id="listView" type="button" aria-pressed="false">Work list</button></div><div class="dashboard-status"><div id="stats" aria-live="polite"></div><div id="lastSync"></div></div>
+<div class="display-mode" aria-label="Display view"><button id="mapView" type="button" aria-pressed="true">Map</button><button id="listView" type="button" aria-pressed="false">Work list</button></div><div class="dashboard-status"><div id="stats" aria-live="polite"></div><div id="lastSync"></div><div id="parkHillsWeather" aria-label="Park Hills, Missouri temperature"><span>Park Hills, MO</span><strong id="parkHillsTemperature">—</strong></div></div>
 </header>
 <nav class="dashboard-controls" aria-label="Map controls">
 <div class="dashboard-filters" aria-label="Filters">
@@ -15,4 +19,46 @@
 </nav>
 <main id="mapsGrid" aria-label="K12TechPro reach maps"></main><section id="districtList" hidden aria-label="District work list"><div class="district-list-head"><div><h1 id="listTitle">District work list</h1><p id="listStatus"></p></div><div class="pager"><button id="pageBack" type="button">Previous</button><button id="pageNext" type="button">Next</button></div></div><div id="listRows"></div></section><div id="loading" role="status">Loading schools…</div>
 <dialog id="emailDialog" aria-labelledby="emailTitle"><h2 id="emailTitle"></h2><p>To: Nathan’s work inbox</p><p id="emailSubject"></p><p id="emailDesc"></p><ul id="emailPreview"></ul><p id="emailNotice" role="status"></p><div class="display-mode email-actions"><button id="emailCancel" type="button">Close</button><button id="emailConfirm" type="button">Queue email to Nathan</button></div></dialog></div><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script src="app-secure.js?v=outreach-5"></script>
+<script>
+(() => {
+  const output = document.getElementById('parkHillsTemperature');
+  const panel = document.getElementById('parkHillsWeather');
+  const maxAge = 2 * 60 * 60 * 1000;
+  let lastReading = null;
+  function renderWeather() {
+    const fresh = lastReading && Date.now() - lastReading.at <= maxAge;
+    output.textContent = fresh ? lastReading.fahrenheit + '°F' : '—';
+    panel.title = fresh
+      ? 'NWS observation at Farmington Airport • ' + new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit', timeZoneName: 'short'
+      }).format(lastReading.at)
+      : 'Current temperature unavailable';
+  }
+  async function refreshWeather() {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch('https://api.weather.gov/stations/KFAM/observations/latest', {
+        signal: controller.signal, credentials: 'omit', referrerPolicy: 'no-referrer'
+      });
+      if (!response.ok) throw new Error('Weather observation unavailable');
+      const { properties } = await response.json();
+      const celsius = properties?.temperature?.value;
+      const at = Date.parse(properties?.timestamp);
+      const age = Date.now() - at;
+      if (Number.isFinite(celsius) && Number.isFinite(at) && age >= -5 * 60 * 1000 && age <= maxAge &&
+          (!lastReading || at >= lastReading.at)) {
+        lastReading = { fahrenheit: Math.round(celsius * 9 / 5 + 32), at };
+      }
+    } catch (_) {
+      // Weather is optional; a failed request must not affect the map.
+    } finally {
+      clearTimeout(timeout);
+      renderWeather();
+    }
+  }
+  refreshWeather();
+  setInterval(refreshWeather, 10 * 60 * 1000);
+})();
+</script>
 </body></html>
